@@ -1,0 +1,806 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Cat Runner</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      background: #1a1a2e;
+      font-family: 'Courier New', monospace;
+      user-select: none;
+    }
+    h1 { color: #f39c12; margin-bottom: 12px; letter-spacing: 4px; font-size: 24px; }
+    canvas {
+      background: #87ceeb;
+      border: 4px solid #8b4513;
+      border-radius: 4px;
+      box-shadow: 0 8px 32px rgba(0,0,0,0.4);
+      max-width: 100%;
+      display: block;
+    }
+    .hint { color: #aaa; margin-top: 10px; font-size: 13px; }
+
+    #modal { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.7); align-items: center; justify-content: center; z-index: 100; }
+    #modal.show { display: flex; }
+    .modal-box { background: #1a1a2e; border: 3px solid #f39c12; border-radius: 12px; padding: 28px 36px; text-align: center; min-width: 320px; max-width: 90vw; }
+    .modal-box h2 { color: #f39c12; font-size: 22px; margin-bottom: 20px; letter-spacing: 2px; }
+    .skin-row { display: flex; gap: 12px; justify-content: center; margin-bottom: 18px; }
+    .skin-card { width: 80px; height: 80px; border-radius: 8px; border: 2px solid #555; cursor: pointer; display: flex; flex-direction: column; align-items: center; justify-content: center; font-size: 11px; color: #ccc; transition: border-color 0.2s, transform 0.15s; background: #16213e; padding: 6px; line-height: 1.3; }
+    .skin-card:active { transform: scale(0.95); }
+    .skin-card.selected { border-color: #f39c12; }
+    .skin-card.locked { opacity: 0.5; cursor: not-allowed; }
+    .skin-card canvas { border-radius: 4px; image-rendering: pixelated; }
+    .skin-card .label { margin-top: 4px; font-size: 10px; white-space: nowrap; }
+    .skin-card .cond { font-size: 9px; color: #888; }
+    .skin-card .unlocked { color: #2ecc71; font-size: 9px; margin-top: 2px; }
+
+    #soundBtn { position: fixed; top: 14px; right: 14px; background: rgba(0,0,0,0.5); border: 1px solid #555; color: #fff; font-size: 18px; width: 36px; height: 36px; border-radius: 50%; cursor: pointer; z-index: 50; display: flex; align-items: center; justify-content: center; }
+    #skinBtn { position: fixed; top: 14px; left: 14px; background: rgba(0,0,0,0.5); border: 1px solid #555; color: #fff; font-size: 18px; width: 36px; height: 36px; border-radius: 50%; cursor: pointer; z-index: 50; display: flex; align-items: center; justify-content: center; }
+    #pauseBtn { position: fixed; bottom: 14px; right: 14px; background: rgba(0,0,0,0.5); border: 1px solid #555; color: #fff; font-size: 16px; width: 34px; height: 34px; border-radius: 50%; cursor: pointer; z-index: 50; display: none; align-items: center; justify-content: center; }
+
+    #toast { display: none; position: fixed; top: 60px; left: 50%; transform: translateX(-50%); background: linear-gradient(135deg, #f39c12, #e67e22); color: #fff; font-weight: bold; font-size: 16px; padding: 12px 28px; border-radius: 30px; z-index: 200; box-shadow: 0 4px 20px rgba(243,156,18,0.5); letter-spacing: 1px; white-space: nowrap; }
+    #toast.show { display: block; animation: toastIn 0.3s ease, toastOut 0.3s ease 1.7s forwards; }
+    @keyframes toastIn { from { opacity: 0; transform: translateX(-50%) translateY(-10px); } to { opacity: 1; transform: translateX(-50%) translateY(0); } }
+    @keyframes toastOut { from { opacity: 1; } to { opacity: 0; } }
+
+    #offlineBanner { display: none; position: fixed; bottom: 60px; left: 50%; transform: translateX(-50%); background: rgba(0,0,0,0.8); color: #aaa; font-size: 13px; padding: 6px 16px; border-radius: 20px; z-index: 50; }
+    #offlineBanner.show { display: block; }
+  </style>
+</head>
+<body>
+
+  <button id="soundBtn" title="音效开关">🔊</button>
+  <button id="skinBtn" title="皮肤">🎨</button>
+  <button id="pauseBtn" title="暂停">⏸</button>
+  <div id="toast"></div>
+  <div id="offlineBanner">📴 离线模式</div>
+
+  <div id="modal">
+    <div class="modal-box">
+      <h2>🎨 选择猫咪皮肤</h2>
+      <div class="skin-row" id="skinRow"></div>
+      <button onclick="closeModal()" style="background:#f39c12;color:#fff;border:none;padding:10px 28px;border-radius:6px;cursor:pointer;font-family:inherit;font-size:14px;">开始游戏</button>
+    </div>
+  </div>
+
+  <h1>CAT RUNNER</h1>
+  <canvas id="game"></canvas>
+  <p class="hint">按空格键或点击画面跳跃</p>
+
+  <script>
+  // ═══════════════════════════════════════════════════════════════
+  //  SOUND SYSTEM (Web Audio API)
+  // ═══════════════════════════════════════════════════════════════
+  const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+
+  let soundEnabled = localStorage.getItem('cat_dino_sound') !== 'off';
+
+  function updateSoundBtn() {
+    document.getElementById('soundBtn').textContent = soundEnabled ? '🔊' : '🔇';
+  }
+  updateSoundBtn();
+
+  document.getElementById('soundBtn').addEventListener('click', () => {
+    soundEnabled = !soundEnabled;
+    localStorage.setItem('cat_dino_sound', soundEnabled ? 'on' : 'off');
+    updateSoundBtn();
+  });
+
+  function playTone(freq, type, duration, vol = 0.25) {
+    if (!soundEnabled) return;
+    try {
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      osc.type = type;
+      osc.frequency.value = freq;
+      gain.gain.setValueAtTime(vol, audioCtx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + duration);
+      osc.start(audioCtx.currentTime);
+      osc.stop(audioCtx.currentTime + duration);
+    } catch(e) {}
+  }
+
+  function playJump()     { playTone(400, 'square', 0.1, 0.2); }
+  function playLand()     { playTone(150, 'square', 0.08, 0.15); }
+  function playScore()    { playTone(880, 'sine', 0.12, 0.2); }
+  function playHit()      { playTone(120, 'sawtooth', 0.3, 0.3); setTimeout(() => playTone(90, 'sawtooth', 0.25, 0.2), 80); }
+  function playMilestone(){ [660, 880, 1100].forEach((f,i) => setTimeout(() => playTone(f, 'square', 0.15, 0.2), i * 80)); }
+  function playUnlock()  { [523, 659, 784, 1047].forEach((f,i) => setTimeout(() => playTone(f, 'sine', 0.18, 0.25), i * 100)); }
+
+  // ═══════════════════════════════════════════════════════════════
+  //  CANVAS SETUP
+  // ═══════════════════════════════════════════════════════════════
+  const canvas = document.getElementById('game');
+  const ctx    = canvas.getContext('2d');
+  const BASE_W = 800, BASE_H = 300;
+
+  function resize() {
+    const ratio = BASE_W / BASE_H;
+    const w = Math.min(window.innerWidth - 32, BASE_W);
+    canvas.width  = BASE_W;
+    canvas.height = BASE_H;
+    canvas.style.width  = w + 'px';
+    canvas.style.height = (w / ratio) + 'px';
+  }
+  resize();
+  window.addEventListener('resize', resize);
+
+  // ═══════════════════════════════════════════════════════════════
+  //  GAME STATE
+  // ═══════════════════════════════════════════════════════════════
+  const GROUND_Y = 240;
+  const GRAVITY  = 0.6;
+  const JUMP_V   = -12;
+
+  let phase = 'start';
+
+  let score             = 0;
+  let distanceTraveled  = 0;   // 独立距离变量，仅用于里程碑判定
+  let highScore         = parseInt(localStorage.getItem('cat_dino_high_score') || '0');
+  let totalAllTimeScore = parseInt(localStorage.getItem('cat_dino_total_score') || '0');
+  let frameCount        = 0;
+  let speed             = 5;
+  let lastMilestone     = 0;
+  let consecutiveDodges = 0;
+  let milestoneFlash    = 0;
+  let dodgeFlash        = 0;
+  let landingTimer      = 0;
+
+  // ═══════════════════════════════════════════════════════════════
+  //  SKIN SYSTEM
+  // ═══════════════════════════════════════════════════════════════
+  const SKINS = {
+    orange: { id: 'orange', name: '橘猫',   body: '#f39c12', stripe: '#8b4513', eye: '#000',   legs: '#e67e22', tail: '#f39c12', cond: null,              unlocked: true  },
+    black:  { id: 'black',  name: '黑猫',   body: '#2c2c2c', stripe: '#1a1a1a', eye: '#2ecc71', legs: '#1a1a1a', tail: '#2c2c2c', cond: '单局 ≥ 200 分', unlocked: false },
+    cow:    { id: 'cow',    name: '奶牛猫', body: '#f5f5f5', stripe: '#222',     eye: '#000',   legs: '#f5f5f5', tail: '#f5f5f5', cond: '累计 ≥ 1000 分', unlocked: false },
+  };
+
+  function loadSkinData() {
+    try {
+      const raw = localStorage.getItem('cat_dino_unlocked_skins');
+      const unl = raw ? JSON.parse(raw) : ['orange'];
+      Object.keys(SKINS).forEach(k => { SKINS[k].unlocked = unl.includes(k); });
+    } catch(e) {}
+    SKINS.orange.unlocked = true;
+  }
+  loadSkinData();
+
+  let currentSkin = localStorage.getItem('cat_dino_selected_skin') || 'orange';
+  if (!SKINS[currentSkin] || !SKINS[currentSkin].unlocked) currentSkin = 'orange';
+
+  function saveSkinData() {
+    const unl = Object.values(SKINS).filter(s => s.unlocked).map(s => s.id);
+    localStorage.setItem('cat_dino_unlocked_skins', JSON.stringify(unl));
+    localStorage.setItem('cat_dino_selected_skin', currentSkin);
+  }
+
+  function drawCatPreview(canvasEl, skin) {
+    const s = skin;
+    const c = canvasEl.getContext('2d');
+    const sx = 28, sy = 20;
+    c.clearRect(0, 0, 56, 40);
+    c.fillStyle = s.body;
+    c.beginPath(); c.ellipse(sx + 14, sy + 14, 14, 8, 0, 0, Math.PI * 2); c.fill();
+    c.beginPath(); c.ellipse(sx + 26, sy + 8, 7, 7, 0, 0, Math.PI * 2); c.fill();
+    c.fillStyle = s.stripe;
+    c.beginPath(); c.moveTo(sx + 20, sy); c.lineTo(sx + 23, sy - 6); c.lineTo(sx + 26, sy); c.fill();
+    c.beginPath(); c.moveTo(sx + 26, sy); c.lineTo(sx + 29, sy - 6); c.lineTo(sx + 32, sy); c.fill();
+    if (s.id === 'cow') {
+      c.fillStyle = s.stripe;
+      c.fillRect(sx + 4, sy + 6, 8, 8);
+      c.fillRect(sx + 20, sy + 10, 6, 6);
+    }
+    c.fillStyle = s.eye;
+    c.fillRect(sx + 27, sy + 6, 3, 3);
+    c.fillStyle = s.body;
+    c.fillRect(sx + 6, sy + 18, 4, 5);
+    c.fillRect(sx + 14, sy + 19, 4, 4);
+  }
+
+  function buildSkinModal() {
+    const row = document.getElementById('skinRow');
+    row.innerHTML = '';
+    Object.values(SKINS).forEach(skin => {
+      const card = document.createElement('div');
+      card.className = 'skin-card' + (skin.id === currentSkin ? ' selected' : '') + (!skin.unlocked ? ' locked' : '');
+
+      const previewCanvas = document.createElement('canvas');
+      previewCanvas.width  = 56;
+      previewCanvas.height = 40;
+      drawCatPreview(previewCanvas, skin);
+      card.appendChild(previewCanvas);
+
+      const lbl = document.createElement('div');
+      lbl.className = 'label';
+      lbl.textContent = skin.name;
+      card.appendChild(lbl);
+
+      if (!skin.unlocked) {
+        const cond = document.createElement('div');
+        cond.className = 'cond';
+        cond.textContent = skin.cond;
+        card.appendChild(cond);
+      } else if (skin.id !== 'orange') {
+        const unlocked = document.createElement('div');
+        unlocked.className = 'unlocked';
+        unlocked.textContent = '已解锁 ✓';
+        card.appendChild(unlocked);
+      }
+
+      if (skin.unlocked) {
+        card.addEventListener('click', () => {
+          currentSkin = skin.id;
+          saveSkinData();
+          buildSkinModal();
+        });
+      }
+
+      row.appendChild(card);
+    });
+  }
+  buildSkinModal();
+
+  function openModal()  { document.getElementById('modal').classList.add('show'); }
+  function closeModal() { document.getElementById('modal').classList.remove('show'); }
+  document.getElementById('skinBtn').addEventListener('click', () => {
+    if (phase === 'playing') phase = 'paused';
+    openModal();
+  });
+
+  function showToast(msg) {
+    const t = document.getElementById('toast');
+    t.textContent = msg;
+    t.classList.remove('show');
+    void t.offsetWidth;
+    t.classList.add('show');
+    setTimeout(() => t.classList.remove('show'), 2000);
+  }
+
+  // ═══════════════════════════════════════════════════════════════
+  //  CAT
+  // ═══════════════════════════════════════════════════════════════
+  const cat = {
+    x: 80, y: GROUND_Y, w: 40, h: 28,
+    vy: 0, grounded: true,
+    frame: 0, frameTimer: 0,
+    wasGrounded: true,
+
+    get box() { return { x: this.x + 6, y: this.y - this.h + 6, w: this.w - 12, h: this.h - 6 }; },
+
+    jump() {
+      if (this.grounded && (phase === 'playing' || phase === 'start')) {
+        this.vy = JUMP_V;
+        this.grounded = false;
+        playJump();
+      }
+    },
+
+    update() {
+      if (phase !== 'playing') return;
+
+      this.wasGrounded = this.grounded;
+      this.vy += GRAVITY;
+      this.y  += this.vy;
+
+      if (this.y >= GROUND_Y) {
+        if (!this.wasGrounded) landingTimer = 6;
+        this.y        = GROUND_Y;
+        this.vy       = 0;
+        this.grounded = true;
+      }
+
+      if (landingTimer > 0) {
+        landingTimer--;
+        if (landingTimer === 5) playLand();
+      }
+
+      this.frameTimer++;
+      if (this.frameTimer >= 8) {
+        this.frame      = (this.frame + 1) % 2;
+        this.frameTimer = 0;
+      }
+    },
+
+    draw() {
+      const skin = SKINS[currentSkin];
+      const cx = this.x, cy = this.y - this.h;
+      ctx.save();
+
+      ctx.fillStyle = skin.body;
+      ctx.beginPath();
+      ctx.ellipse(cx + 20, cy + 18, 20, 12, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      if (currentSkin === 'orange' || currentSkin === 'cow') {
+        ctx.fillStyle = skin.stripe;
+        ctx.fillRect(cx + 10, cy + 12, 5, 10);
+        ctx.fillRect(cx + 22, cy + 14, 5, 8);
+      }
+
+      ctx.fillStyle = skin.body;
+      ctx.beginPath();
+      ctx.ellipse(cx + 36, cy + 10, 10, 10, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.moveTo(cx + 30, cy + 2); ctx.lineTo(cx + 34, cy - 6); ctx.lineTo(cx + 38, cy + 2); ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(cx + 38, cy + 2); ctx.lineTo(cx + 42, cy - 6); ctx.lineTo(cx + 46, cy + 2); ctx.fill();
+
+      ctx.fillStyle = skin.eye;
+      ctx.fillRect(cx + 38, cy + 8, 3, 3);
+
+      ctx.strokeStyle = skin.tail;
+      ctx.lineWidth   = 4;
+      ctx.lineCap     = 'round';
+      ctx.beginPath();
+      const tailWave = this.frame === 0 ? -6 : 6;
+      ctx.moveTo(cx, cy + 16);
+      ctx.quadraticCurveTo(cx - 10, cy + tailWave, cx - 6, cy - 4);
+      ctx.stroke();
+
+      ctx.fillStyle = skin.legs;
+      if (this.frame === 0) {
+        ctx.fillRect(cx + 28, cy + 24, 6, 8);
+        ctx.fillRect(cx + 16, cy + 26, 6, 6);
+      } else {
+        ctx.fillRect(cx + 28, cy + 26, 6, 6);
+        ctx.fillRect(cx + 16, cy + 24, 6, 8);
+      }
+
+      ctx.restore();
+    },
+
+    reset() {
+      this.y = GROUND_Y; this.vy = 0; this.grounded = true;
+      this.wasGrounded = true;
+      this.frame = 0; this.frameTimer = 0;
+    }
+  };
+
+  // ═══════════════════════════════════════════════════════════════
+  //  OBSTACLES
+  // ═══════════════════════════════════════════════════════════════
+  const OBS_TYPES = {
+    CACTUS:      { name: 'cactus',      w: 20, h: 40, y: GROUND_Y,      color: '#2d5a27' },
+    CACTUS_TALL: { name: 'cactus_tall', w: 20, h: 60, y: GROUND_Y,      color: '#2d5a27' },
+    CLUSTER:     { name: 'cluster',     w: 50, h: 40, y: GROUND_Y,      color: '#2d5a27' },
+    BIRD:        { name: 'bird',        w: 36, h: 24, y: GROUND_Y - 60, color: '#5a3a1a' },
+    ROCK:        { name: 'rock',        w: 28, h: 20, y: GROUND_Y,      color: '#888'    },
+  };
+
+  let obstacles   = [];
+  let nextSpawnIn = 120;
+
+  function spawnObstacle() {
+    const s = distanceTraveled;
+    let pool = [OBS_TYPES.CACTUS, OBS_TYPES.CACTUS_TALL, OBS_TYPES.ROCK];
+    if (s >= 100) pool.push(OBS_TYPES.BIRD);
+    if (s >= 300) pool.push(OBS_TYPES.CLUSTER);
+    const type = pool[Math.floor(Math.random() * pool.length)];
+    obstacles.push({
+      x: BASE_W + 20, y: type.y - type.h,
+      w: type.w, h: type.h,
+      type: type.name, color: type.color, passed: false,
+    });
+  }
+
+  function updateObstacles() {
+    if (phase !== 'playing') return;
+
+    nextSpawnIn--;
+    if (nextSpawnIn <= 0) {
+      spawnObstacle();
+      nextSpawnIn = Math.max(50, 120 - Math.floor(distanceTraveled / 5)) + Math.floor(Math.random() * 80);
+    }
+
+    obstacles.forEach(obs => {
+      const prevX = obs.x;
+      obs.x -= speed;
+
+      if (!obs.passed && prevX + obs.w < cat.x) {
+        obs.passed = true;
+        consecutiveDodges++;
+        score += 10;
+        playScore();
+        if (consecutiveDodges % 10 === 0) {
+          score += 50;
+          dodgeFlash = 60;
+        }
+      }
+    });
+
+    obstacles = obstacles.filter(obs => obs.x + obs.w > -20);
+  }
+
+  function drawObstacles() {
+    obstacles.forEach(obs => {
+      ctx.save();
+      if (obs.type === 'bird') {
+        ctx.fillStyle = obs.color;
+        ctx.fillRect(obs.x + 8,  obs.y + 8, 20, 12);
+        ctx.fillRect(obs.x + 22, obs.y + 4, 12, 12);
+        ctx.fillStyle = '#f39c12';
+        ctx.fillRect(obs.x + 32, obs.y + 8, 6, 4);
+        const flap = frameCount % 20 < 10 ? -6 : 2;
+        ctx.fillStyle = obs.color;
+        ctx.fillRect(obs.x + 10, obs.y + flap, 16, 6);
+        ctx.fillStyle = '#000';
+        ctx.fillRect(obs.x + 28, obs.y + 7, 3, 3);
+      } else if (obs.type === 'cluster') {
+        ctx.fillStyle = obs.color;
+        for (let i = 0; i < 3; i++) {
+          const ox = obs.x + i * 18;
+          const oh = obs.h - (i === 1 ? 0 : 10);
+          ctx.fillRect(ox + 6, obs.y + obs.h - oh, 8, oh);
+          if (i !== 1) ctx.fillRect(ox + (i === 0 ? 0 : 10), obs.y + obs.h - oh - 8, 6, 8);
+        }
+      } else if (obs.type === 'rock') {
+        ctx.fillStyle = obs.color;
+        ctx.beginPath();
+        ctx.moveTo(obs.x + 4,         obs.y + obs.h);
+        ctx.lineTo(obs.x + obs.w / 2, obs.y);
+        ctx.lineTo(obs.x + obs.w - 4, obs.y + obs.h);
+        ctx.closePath(); ctx.fill();
+        ctx.fillStyle = '#aaa';
+        ctx.beginPath();
+        ctx.moveTo(obs.x + obs.w / 2, obs.y);
+        ctx.lineTo(obs.x + obs.w,     obs.y + obs.h);
+        ctx.lineTo(obs.x,             obs.y + obs.h);
+        ctx.closePath(); ctx.fill();
+      } else {
+        ctx.fillStyle = obs.color;
+        ctx.fillRect(obs.x + 6, obs.y, 8, obs.h);
+        ctx.fillRect(obs.x,     obs.y + obs.h * 0.3,  6, 6);
+        ctx.fillRect(obs.x + 14, obs.y + obs.h * 0.5,  6, 6);
+        ctx.fillRect(obs.x,     obs.y + obs.h * 0.3,  4, obs.h * 0.3);
+        ctx.fillRect(obs.x + 14, obs.y + obs.h * 0.5,  4, obs.h * 0.25);
+      }
+      ctx.restore();
+    });
+  }
+
+  // ═══════════════════════════════════════════════════════════════
+  //  COLLISION (sub-stepped)
+  // ═══════════════════════════════════════════════════════════════
+  function aabb(a, b) {
+    return a.x < b.x + b.w && a.x + a.w > b.x &&
+           a.y < b.y + b.h && a.y + a.h > b.y;
+  }
+
+  function checkCollisions() {
+    if (phase !== 'playing') return;
+    const subSteps = 4;
+    const stepSpeed = speed / subSteps;
+
+    for (let step = 0; step < subSteps; step++) {
+      for (const obs of obstacles) {
+        obs.x -= stepSpeed;
+        const ob = { x: obs.x + 4, y: obs.y + 4, w: obs.w - 8, h: obs.h - 8 };
+        if (aabb(cat.box, ob)) { doGameOver(); return; }
+      }
+    }
+  }
+
+  // ═══════════════════════════════════════════════════════════════
+  //  SCORE & DIFFICULTY
+  // ═══════════════════════════════════════════════════════════════
+  function updateScore() {
+    if (phase !== 'playing') return;
+
+    // 独立累加 distanceTraveled，不受 score 加成影响
+    distanceTraveled += speed * 0.005;
+    score += speed * 0.005;
+
+    speed = Math.min(13, 5 + Math.floor(distanceTraveled / 100) * 0.5);
+
+    // 里程碑基于 distanceTraveled 判定，与 score 分离
+    const milestone = Math.floor(distanceTraveled / 100) * 100;
+    if (milestone > lastMilestone && milestone > 0) {
+      score += 100;
+      lastMilestone = milestone;
+      milestoneFlash = 80;
+      playMilestone();
+    }
+  }
+
+  // ═══════════════════════════════════════════════════════════════
+  //  GAME FLOW
+  // ═══════════════════════════════════════════════════════════════
+  let pendingUnlocks = [];
+
+  function doGameOver() {
+    phase = 'over';
+    playHit();
+    consecutiveDodges = 0;
+
+    const finalScore = Math.floor(score);
+    if (finalScore > highScore) {
+      highScore = finalScore;
+      localStorage.setItem('cat_dino_high_score', highScore);
+    }
+    totalAllTimeScore += finalScore;
+    localStorage.setItem('cat_dino_total_score', totalAllTimeScore);
+
+    if (finalScore >= 200 && !SKINS.black.unlocked) {
+      SKINS.black.unlocked = true;
+      pendingUnlocks.push('🎉 黑猫已解锁！');
+      playUnlock();
+    }
+    if (totalAllTimeScore >= 1000 && !SKINS.cow.unlocked) {
+      SKINS.cow.unlocked = true;
+      pendingUnlocks.push('🎉 奶牛猫已解锁！');
+      playUnlock();
+    }
+    if (pendingUnlocks.length > 0) {
+      saveSkinData();
+      setTimeout(() => { pendingUnlocks.forEach(m => showToast(m)); pendingUnlocks = []; }, 500);
+    }
+  }
+
+  function startGame() {
+    phase = 'playing';
+    score = 0; distanceTraveled = 0;
+    speed = 5; lastMilestone = 0;
+    consecutiveDodges = 0; milestoneFlash = 0; dodgeFlash = 0;
+    obstacles = []; nextSpawnIn = 120;
+    cat.reset();
+    pendingUnlocks = [];
+    document.getElementById('pauseBtn').style.display = 'flex';
+  }
+
+  function resetGame() { startGame(); }
+
+  // ═══════════════════════════════════════════════════════════════
+  //  GROUND
+  // ═══════════════════════════════════════════════════════════════
+  const ground = { offset: 0 };
+  ground.draw = function() {
+    ctx.fillStyle = '#8b4513';
+    ctx.fillRect(0, GROUND_Y, BASE_W, 60);
+    ctx.fillStyle = '#a0522d';
+    ctx.fillRect(0, GROUND_Y, BASE_W, 4);
+    ctx.setLineDash([20, 10]);
+    ctx.strokeStyle = '#6b3a0f';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(this.offset % 30 === 0 ? 0 : -(this.offset % 30), GROUND_Y + 30);
+    ctx.lineTo(BASE_W, GROUND_Y + 30);
+    ctx.stroke(); ctx.setLineDash([]);
+  };
+  ground.update = function() { if (phase === 'playing') this.offset += speed; };
+
+  // ═══════════════════════════════════════════════════════════════
+  //  CLOUDS
+  // ═══════════════════════════════════════════════════════════════
+  const clouds = [
+    { x: 100, y: 40, w: 80 },
+    { x: 350, y: 60, w: 60 },
+    { x: 600, y: 30, w: 90 },
+  ];
+
+  function drawCloud(c) {
+    ctx.fillStyle = 'rgba(255,255,255,0.85)';
+    ctx.beginPath();
+    ctx.ellipse(c.x, c.y, c.w * 0.5, 18, 0, 0, Math.PI * 2);
+    ctx.ellipse(c.x - c.w * 0.3, c.y + 6, c.w * 0.3, 14, 0, 0, Math.PI * 2);
+    ctx.ellipse(c.x + c.w * 0.3, c.y + 6, c.w * 0.3, 14, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  function updateClouds() {
+    clouds.forEach(c => {
+      c.x -= speed * 0.3;
+      if (c.x + c.w < 0) { c.x = BASE_W + c.w; c.y = 20 + Math.random() * 60; }
+    });
+  }
+
+  // ═══════════════════════════════════════════════════════════════
+  //  UI SCREENS
+  // ═══════════════════════════════════════════════════════════════
+  function drawStartScreen() {
+    ctx.fillStyle = 'rgba(0,0,0,0.45)';
+    ctx.fillRect(0, 0, BASE_W, BASE_H);
+    ctx.fillStyle = '#f39c12';
+    ctx.font      = 'bold 36px Courier New';
+    ctx.textAlign = 'center';
+    ctx.fillText('CAT RUNNER', BASE_W / 2, BASE_H / 2 - 50);
+
+    ctx.save();
+    const savedX = cat.x;
+    cat.x = BASE_W / 2 - 20;
+    cat.y = GROUND_Y;
+    cat.frame = Math.floor(frameCount / 30) % 2;
+    cat.draw();
+    cat.x = savedX;
+    ctx.restore();
+
+    ctx.fillStyle = '#fff';
+    ctx.font      = '18px Courier New';
+    ctx.fillText('按空格键或点击开始', BASE_W / 2, BASE_H / 2 + 20);
+    ctx.fillStyle = '#aaa';
+    ctx.font      = '14px Courier New';
+    ctx.fillText('最高分: ' + highScore, BASE_W / 2, BASE_H / 2 + 50);
+    ctx.textAlign = 'left';
+  }
+
+  function drawPausedOverlay() {
+    ctx.fillStyle = 'rgba(0,0,0,0.5)';
+    ctx.fillRect(0, 0, BASE_W, BASE_H);
+    ctx.fillStyle = '#fff';
+    ctx.font      = 'bold 36px Courier New';
+    ctx.textAlign = 'center';
+    ctx.fillText('⏸ 已暂停', BASE_W / 2, BASE_H / 2);
+    ctx.font      = '16px Courier New';
+    ctx.fillText('按空格键继续', BASE_W / 2, BASE_H / 2 + 36);
+    ctx.textAlign = 'left';
+  }
+
+  function drawGameOverScreen() {
+    ctx.fillStyle = 'rgba(0,0,0,0.6)';
+    ctx.fillRect(0, 0, BASE_W, BASE_H);
+    ctx.fillStyle = '#fff';
+    ctx.font      = 'bold 40px Courier New';
+    ctx.textAlign = 'center';
+    ctx.fillText('GAME OVER', BASE_W / 2, BASE_H / 2 - 30);
+    ctx.font = '22px Courier New';
+    ctx.fillText('得分: ' + Math.floor(score), BASE_W / 2, BASE_H / 2 + 10);
+    ctx.fillText('最高分: ' + highScore, BASE_W / 2, BASE_H / 2 + 42);
+    ctx.fillStyle = '#f39c12';
+    ctx.font      = '16px Courier New';
+    ctx.fillText('按空格键或点击重新开始', BASE_W / 2, BASE_H / 2 + 80);
+    ctx.textAlign = 'left';
+  }
+
+  function drawHUD() {
+    ctx.fillStyle = '#fff';
+    ctx.font      = 'bold 18px Courier New';
+    ctx.fillText('最高: ' + highScore, 16, 28);
+    ctx.fillText('得分: ' + Math.floor(score), BASE_W - 160, 28);
+
+    if (milestoneFlash > 0) {
+      const alpha = milestoneFlash / 80;
+      ctx.fillStyle = `rgba(243,156,18,${alpha})`;
+      ctx.font      = 'bold 22px Courier New';
+      ctx.textAlign = 'center';
+      ctx.fillText('🎉 +100 里程碑!', BASE_W / 2, BASE_H / 2 - 60);
+      ctx.textAlign = 'left';
+      milestoneFlash--;
+    }
+
+    if (dodgeFlash > 0) {
+      const alpha = dodgeFlash / 60;
+      ctx.fillStyle = `rgba(46,204,113,${alpha})`;
+      ctx.font      = 'bold 20px Courier New';
+      ctx.textAlign = 'center';
+      ctx.fillText('🏆 无伤奖励 +50!', BASE_W / 2, BASE_H / 2 - 30);
+      ctx.textAlign = 'left';
+      dodgeFlash--;
+    }
+  }
+
+  // ═══════════════════════════════════════════════════════════════
+  //  MAIN LOOP
+  // ═══════════════════════════════════════════════════════════════
+  function update() {
+    frameCount++;
+    if (phase === 'playing') {
+      cat.update();
+      updateScore();
+      updateObstacles();
+      checkCollisions();
+      ground.update();
+      updateClouds();
+    } else if (phase === 'start') {
+      cat.frame = Math.floor(frameCount / 30) % 2;
+    }
+  }
+
+  function draw() {
+    const skyGrad = ctx.createLinearGradient(0, 0, 0, GROUND_Y);
+    skyGrad.addColorStop(0, '#87ceeb');
+    skyGrad.addColorStop(1, '#c8e6f5');
+    ctx.fillStyle = skyGrad;
+    ctx.fillRect(0, 0, BASE_W, BASE_H);
+
+    clouds.forEach(drawCloud);
+    ground.draw();
+    drawObstacles();
+    cat.draw();
+    drawHUD();
+
+    if (phase === 'start')         drawStartScreen();
+    if (phase === 'paused' && score > 0) drawPausedOverlay();
+    if (phase === 'over')          drawGameOverScreen();
+  }
+
+  function loop() {
+    update();
+    draw();
+    requestAnimationFrame(loop);
+  }
+
+  // ═══════════════════════════════════════════════════════════════
+  //  INPUT
+  // ═══════════════════════════════════════════════════════════════
+  function handleAction() {
+    if (phase === 'start' || phase === 'over') {
+      resetGame();
+    } else if (phase === 'playing') {
+      cat.jump();
+    } else if (phase === 'paused') {
+      phase = 'playing';
+      document.getElementById('pauseBtn').textContent = '⏸';
+    }
+  }
+
+  document.addEventListener('keydown', e => {
+    if (e.code === 'Space') {
+      e.preventDefault();
+      handleAction();
+    }
+    if (e.code === 'Escape' && (phase === 'playing' || phase === 'paused')) {
+      phase = phase === 'playing' ? 'paused' : 'playing';
+      document.getElementById('pauseBtn').textContent = phase === 'paused' ? '▶' : '⏸';
+    }
+  });
+
+  canvas.addEventListener('click', () => {
+    if (phase === 'over' || phase === 'start') {
+      resetGame();
+    } else if (phase === 'playing') {
+      cat.jump();
+    }
+  });
+
+  canvas.addEventListener('touchstart', e => {
+    e.preventDefault();
+    handleAction();
+  }, { passive: false });
+
+  document.getElementById('pauseBtn').addEventListener('click', e => {
+    e.stopPropagation();
+    if (phase === 'playing') {
+      phase = 'paused';
+      document.getElementById('pauseBtn').textContent = '▶';
+    } else if (phase === 'paused') {
+      phase = 'playing';
+      document.getElementById('pauseBtn').textContent = '⏸';
+    }
+  });
+
+  // ═══════════════════════════════════════════════════════════════
+  //  SERVICE WORKER (offline support)
+  // ═══════════════════════════════════════════════════════════════
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('./sw.js')
+        .then(reg => console.log('[SW] registered:', reg.scope))
+        .catch(err => console.warn('[SW] registration failed:', err));
+    });
+  }
+
+  const offlineBanner = document.getElementById('offlineBanner');
+  function updateOnlineStatus() {
+    offlineBanner.classList.toggle('show', !navigator.onLine);
+  }
+  window.addEventListener('online',  updateOnlineStatus);
+  window.addEventListener('offline', updateOnlineStatus);
+  updateOnlineStatus();
+
+  // ═══════════════════════════════════════════════════════════════
+  //  START
+  // ═══════════════════════════════════════════════════════════════
+  loop();
+  </script>
+</body>
+</html>
